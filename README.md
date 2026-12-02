@@ -28,6 +28,15 @@ environment or `.env`, then start Webspinner and sign in as a developer. Never
 use a cloud model or an Ollama instance that has cloud features enabled for
 this integration.
 
+### Interaction log
+
+The service appends each exchange to a local JSON Lines file (default
+`.data/interactions.jsonl`; set `STW_ASSISTANT_LOG` to another path or `off`).
+Every `/chat` response includes a `proposalId`; `POST /feedback` with
+`{"id", "outcome": "accepted" | "edited" | "rejected", "final"?}` records the
+developer's review decision under the same id. The log never leaves this
+machine; validated entries are curated into the private training corpus.
+
 ### Bash launcher
 
 With the assistant and Webspinner repositories side by side, `.data/start.sh`

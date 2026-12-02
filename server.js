@@ -1,7 +1,8 @@
 /**
  * @file Token-authenticated local HTTP server for the Spin the Web assistant.
  * Listens on 127.0.0.1 and forwards chat requests to the local Ollama model,
- * returning proposals only; it never applies changes.
+ * returning proposals only; it never applies changes. Exchanges and review
+ * outcomes are appended to a local interaction log for the learning loop.
  * 
  * @author Copilot
  * @license Apache-2.0
@@ -9,6 +10,7 @@
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { generate } from "./assistant.js";
+import { logFeedback, logProposal } from "./log.js";
 
 const token = process.env.STW_ASSISTANT_TOKEN;
 if (!token || token.length < 32) throw new Error("STW_ASSISTANT_TOKEN must contain at least 32 characters");
@@ -30,7 +32,7 @@ createServer(async (request, response) => {
 			response.writeHead(401).end(JSON.stringify({ error: "Unauthorized" }));
 			return;
 		}
-		if (request.method !== "POST" || request.url !== "/chat") {
+		if (request.method !== "POST" || !["/chat", "/feedback"].includes(request.url)) {
 			response.writeHead(404).end(JSON.stringify({ error: "Not found" }));
 			return;
 		}
@@ -45,8 +47,14 @@ createServer(async (request, response) => {
 			chunks.push(chunk);
 		}
 		const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+		if (request.url === "/feedback") {
+			await logFeedback(body);
+			response.writeHead(204).end();
+			return;
+		}
 		const result = await generate(body, { model });
-		response.writeHead(200).end(JSON.stringify(result));
+		const proposalId = await logProposal({ model, element: body.element, messages: body.messages, ...result });
+		response.writeHead(200).end(JSON.stringify({ ...result, proposalId }));
 	} catch (error) {
 		const status = error instanceof TypeError || error instanceof SyntaxError ? 400 : 502;
 		console.error("Assistant request failed:", error.message);
