@@ -40,7 +40,7 @@ createServer(async (request, response) => {
 		const chunks = [];
 		for await (const chunk of request) {
 			size += chunk.length;
-			if (size > 65536) {
+			if (size > 2097152) {
 				response.writeHead(413).end(JSON.stringify({ error: "Request too large" }));
 				return;
 			}
