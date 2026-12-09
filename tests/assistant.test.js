@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { generate } from "../assistant.js";
+import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, loadKnowledgeCards, searchSchemaCatalog } from "../assistant.js";
 
 test("sends context only to local Ollama and returns a structured proposal", async () => {
 	const result = await generate({
@@ -56,4 +56,159 @@ test("includes webbase contents and schema-only connectors and supports targetUu
 		targetUuid: "c-offices",
 		changes: { params: "limit=10", cssClass: "stwTable stwCompact" }
 	});
+});
+
+test("loads training/knowledge YAML cards into system prompt and forwards peer blueprints", async () => {
+	const cards = loadKnowledgeCards();
+	assert.ok(cards.length >= 20, "loads verified and provisional knowledge cards");
+	const prompt = buildSystemPrompt();
+	assert.match(prompt, /connector-per-content-federation/);
+
+	const seen = [];
+	const result = await generate({
+		messages: [{ role: "user", content: "Inspect peer blueprint" }],
+		element: null,
+		webbase: { locale: "en", elements: [] },
+		peers: [{ id: "erp-peer", name: "ERP Portal", blueprint: { contract: "stw.agent.v1" } }]
+	}, {
+		provider: "ollama",
+		model: "test",
+		fetchImpl: async (_url, options) => {
+			seen.push(JSON.parse(options.body));
+			return new Response(JSON.stringify({ message: { content: JSON.stringify({ answer: "Reviewed peer", changes: {} }) } }));
+		}
+	});
+	assert.equal(result.answer, "Reviewed peer");
+	assert.ok(seen[0].messages.some((m) => m.content.includes("erp-peer")));
+});
+
+test("calls Gemini Interactions API v1 with zero-live-data schema search tool and multi-element creates", async () => {
+	const requests = [];
+	const schemaCatalog = [
+		{
+			id: "sap",
+			name: "SAP ERP",
+			type: "mssql",
+			tables: [
+				{
+					name: "KNA1",
+					kind: "table",
+					comment: "Customer Master",
+					columns: [
+						{ name: "KUNNR", type: "varchar", pk: true, comment: "Customer Number" },
+						{ name: "NAME1", type: "varchar" }
+					]
+				},
+				{
+					name: "VBAK",
+					kind: "table",
+					comment: "Sales Orders",
+					columns: [
+						{ name: "VBELN", type: "varchar", pk: true },
+						{ name: "KUNNR", type: "varchar" }
+					],
+					foreignKeys: [{ column: "KUNNR", refTable: "KNA1", refColumn: "KUNNR" }]
+				}
+			]
+		}
+	];
+
+	const proposalPayload = {
+		answer: "Scaffolded Customer 360 page and SAP contents.",
+		changes: {},
+		creates: [
+			{ refId: "pg-cust", parentUuid: "a1", type: "Page", name: "Customer Card", slug: "customer-card" },
+			{
+				refId: "cnt-info", parentRefId: "pg-cust", type: "Content", subtype: "Form",
+				name: "General Info", slug: "general-info", section: "", connector: "sap",
+				query: "SELECT KUNNR, NAME1 FROM KNA1 WHERE KUNNR = '@kunnr'", layout: "l('Code')f l('Name')f"
+			},
+			{
+				parentRefId: "pg-cust", type: "Content", subtype: "Tabs",
+				name: "Customer Tabs", slug: "customer-tabs", section: "main", sequence: "1",
+				options: [{ name: "General", ref: "cnt-info", parameters: "kunnr=@kunnr" }]
+			}
+		]
+	};
+
+	let turn = 0;
+	const result = await generate({
+		messages: [{ role: "user", content: "Create a Customer Card page using SAP" }],
+		element: null,
+		webbase: { locale: "en", elements: [{ uuid: "a1", type: "Area", name: "Customers" }] },
+		connectors: [{ id: "sap", name: "SAP ERP", type: "mssql", tables: [] }],
+		schemaCatalog
+	}, {
+		provider: "gemini",
+		model: DEFAULT_GEMINI_MODEL,
+		apiKey: "test-gemini-key",
+		fetchImpl: async (url, options) => {
+			turn++;
+			assert.equal(url, "https://generativelanguage.googleapis.com/v1/interactions");
+			assert.equal(options.headers["x-goog-api-key"], "test-gemini-key");
+			const body = JSON.parse(options.body);
+			requests.push(body);
+			assert.equal(body.store, false);
+			assert.equal(body.model, DEFAULT_GEMINI_MODEL);
+			assert.equal(body.response_format.mime_type, "application/json");
+			if (turn === 1) {
+				return new Response(JSON.stringify({
+					id: "int_1",
+					status: "completed",
+					steps: [
+						{ type: "thought", signature: "sig_abc", summary: [{ type: "text", text: "Searching SAP schema" }] },
+						{ type: "function_call", id: "fc_1", name: "search_connector_schema", arguments: { connector: "sap", query: "kunnr" } }
+					]
+				}));
+			}
+			// Turn 2 must preserve prior thought & function_call steps verbatim plus function_result.
+			assert.ok(body.input.some((s) => s.type === "thought" && s.signature === "sig_abc"));
+			const fnRes = body.input.find((s) => s.type === "function_result" && s.call_id === "fc_1");
+			assert.ok(fnRes, "function_result included on turn 2");
+			const parsedTool = JSON.parse(fnRes.result[0].text);
+			assert.equal(parsedTool.totalMatches, 2);
+			assert.equal(parsedTool.matches[0].connector, "sap");
+			return new Response(JSON.stringify({
+				id: "int_2",
+				status: "completed",
+				steps: [
+					{ type: "model_output", content: [{ type: "text", text: JSON.stringify(proposalPayload) }] }
+				]
+			}));
+		}
+	});
+
+	assert.equal(requests.length, 2);
+	assert.equal(result.creates.length, 3);
+	assert.equal(result.creates[2].options[0].ref, "cnt-info");
+});
+
+test("rejects deprecated Gemini models and malformed creates", async () => {
+	const messages = [{ role: "user", content: "Hello" }];
+	await assert.rejects(
+		generate({ messages, element: {} }, { provider: "gemini", model: "gemini-2.5-pro", apiKey: "k" }),
+		/Deprecated Gemini model/
+	);
+	await assert.rejects(
+		generate({ messages, element: {}, webbase: { elements: [] } }, {
+			provider: "gemini",
+			apiKey: "k",
+			fetchImpl: async () => new Response(JSON.stringify({
+				steps: [{
+					type: "model_output",
+					content: [{
+						type: "text",
+						text: JSON.stringify({
+							answer: "bad",
+							changes: {},
+							creates: [{ parentRefId: "missing", type: "Page", name: "X", slug: "x" }]
+						})
+					}]
+				}]
+			}))
+		}),
+		/Unknown parentRefId/
+	);
+	const found = searchSchemaCatalog([], { query: "orders" });
+	assert.equal(found.totalMatches, 0);
 });

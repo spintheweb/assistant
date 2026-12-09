@@ -1,32 +1,43 @@
 # Spin the Web Assistant
 
-Optional local AI service for Spin the Web Studio. It sends requests only to
-Ollama on `127.0.0.1:11434`, and listens only on `127.0.0.1:11435`. It has no
-access to Webbase files or permission to apply changes.
+Optional AI service for Spin the Web Studio, listening strictly on
+`127.0.0.1:11435`. It supports **Gemini** (via the official Interactions API v1,
+`store: false`, zero-live-data schema search tool, and `training/knowledge/*.yaml`
+RAG) or **local Ollama** (`127.0.0.1:11434`). It has no access to Webbase files,
+live database rows, or credentials, and returns review-before-save proposals only.
+
+### Running with Gemini (recommended for enterprise portal design)
+
+Set the same long, randomly generated `STW_ASSISTANT_TOKEN` in both this service
+and Webspinner, along with your `GEMINI_API_KEY`:
+
+```powershell
+$env:STW_ASSISTANT_TOKEN = '<same secret configured in Webspinner>'
+$env:STW_ASSISTANT_PROVIDER = 'gemini'
+$env:GEMINI_API_KEY = '<your Gemini API key>'
+$env:STW_ASSISTANT_MODEL = 'gemini-4-hydrogen' # or gemini-4-argon, gemini-4-neon, gemini-4-carbon
+npm start
+```
+
+In Webspinner's `.env`, set `ALLOW_DEV=true`, `ALLOW_AI=true`,
+`STW_ASSISTANT_TOKEN`, and `STW_ASSISTANT_CLOUD_OK=true` (and optionally
+`STW_ASSISTANT_MAX_CLOUD_PRIVACY=3` to automatically redact elements whose
+`metadata.privacy` exceeds that threshold before sending structure to a cloud
+model).
+
+### Running locally with Ollama
 
 Install Ollama and a local model, for example `ollama pull qwen2.5-coder:7b`.
 Set `OLLAMA_NO_CLOUD=1` for Ollama and restart it to disable cloud features.
 Use a smaller model such as `qwen2.5-coder:1.5b` if necessary. Model downloads
 require network access; inference is local.
 
-Set the same long, randomly generated `STW_ASSISTANT_TOKEN` in both this
-service and Webspinner. Optionally set `STW_ASSISTANT_MODEL` and
-`STW_ASSISTANT_PORT`. Start the service with `npm start`. The model's output
-is a proposal, not an instruction to execute a query or edit a file.
-
-For example, in PowerShell, configure Ollama with `OLLAMA_NO_CLOUD=1` and
-restart it, then in the assistant terminal:
-
 ```powershell
 $env:STW_ASSISTANT_TOKEN = '<same secret configured in Webspinner>'
+$env:STW_ASSISTANT_PROVIDER = 'ollama'
 $env:STW_ASSISTANT_MODEL = 'qwen2.5-coder:7b'
 npm start
 ```
-
-Set `ALLOW_DEV=true`, `ALLOW_AI=true`, and the same token in Webspinner's
-environment or `.env`, then start Webspinner and sign in as a developer. Never
-use a cloud model or an Ollama instance that has cloud features enabled for
-this integration.
 
 ### Interaction log
 
