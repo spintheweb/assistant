@@ -1,3 +1,9 @@
+/**
+ * @fileoverview Tests for the assistant interaction JSONL logger.
+ *
+ * @author Gemini
+ * @license Apache-2.0
+ */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, rm } from "node:fs/promises";
@@ -21,16 +27,25 @@ test("logs proposals and feedback as linked JSON lines", async () => {
 	await rm(file, { force: true });
 	await withLog(file, async () => {
 		const id = await logProposal({
+			provider: "gemini",
 			model: "test", element: { uuid: "p1" },
 			messages: [{ role: "user", content: "Rename this" }],
-			answer: "Rename", changes: { name: "New" }
+			answer: "Rename", changes: { name: "New" },
+			targetUuid: "p1",
+			creates: [{ type: "Page", parentUuid: "a1", name: "Child" }]
 		});
 		await logFeedback({ id, outcome: "edited", final: { name: "Newer" } });
 		const lines = (await readFile(file, "utf8")).trim().split("\n").map(JSON.parse);
 		assert.equal(lines.length, 2);
 		assert.deepEqual(
-			[lines[0].type, lines[0].id, lines[0].changes, lines[1].type, lines[1].id, lines[1].outcome, lines[1].final],
-			["proposal", id, { name: "New" }, "feedback", id, "edited", { name: "Newer" }]
+			[
+				lines[0].type, lines[0].id, lines[0].provider, lines[0].changes, lines[0].targetUuid, lines[0].creates,
+				lines[1].type, lines[1].id, lines[1].outcome, lines[1].final
+			],
+			[
+				"proposal", id, "gemini", { name: "New" }, "p1", [{ type: "Page", parentUuid: "a1", name: "Child" }],
+				"feedback", id, "edited", { name: "Newer" }
+			]
 		);
 	});
 	await rm(file, { force: true });

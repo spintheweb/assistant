@@ -1,8 +1,14 @@
+/**
+ * @fileoverview Tests for the Spin the Web Studio AI Assistant generation engine.
+ *
+ * @author Gemini
+ * @license Apache-2.0
+ */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, loadKnowledgeCards, searchSchemaCatalog } from "../assistant.js";
+import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, loadKnowledgeCards, resolveOllamaUrl, searchSchemaCatalog } from "../assistant.js";
 
-test("sends context only to local Ollama and returns a structured proposal", async () => {
+test("sends context to Ollama and returns a structured proposal", async () => {
 	const result = await generate({
 		messages: [{ role: "user", content: "Rename this" }],
 		element: { uuid: "p1", name: "Old" }
@@ -211,4 +217,12 @@ test("rejects deprecated Gemini models and malformed creates", async () => {
 	);
 	const found = searchSchemaCatalog([], { query: "orders" });
 	assert.equal(found.totalMatches, 0);
+});
+
+test("resolveOllamaUrl supports default, bare host:port, and full URLs while rejecting invalid schemes", () => {
+	assert.equal(resolveOllamaUrl(""), "http://127.0.0.1:11434/api/chat");
+	assert.equal(resolveOllamaUrl("gpu-box.lan:11434"), "http://gpu-box.lan:11434/api/chat");
+	assert.equal(resolveOllamaUrl("https://ollama.internal:11434"), "https://ollama.internal:11434/api/chat");
+	assert.equal(resolveOllamaUrl("http://gpu-box:11434/api/chat"), "http://gpu-box:11434/api/chat");
+	assert.throws(() => resolveOllamaUrl("ftp://gpu-box:11434"), /http or https/);
 });

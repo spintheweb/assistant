@@ -12,11 +12,31 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:7b";
+const DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434";
 const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 const DEFAULT_GEMINI_BASE = "https://generativelanguage.googleapis.com";
 const DEPRECATED_GEMINI_PATTERN = /^gemini-(?:1\.5|2\.0|2\.5)-/i;
 const MAX_TOOL_TURNS = 5;
 const MAX_CREATES = 25;
+
+function resolveOllamaUrl(raw) {
+	const trimmed = typeof raw === "string" ? raw.trim() : "";
+	if (!trimmed) return `${DEFAULT_OLLAMA_BASE}/api/chat`;
+	const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+	let parsed;
+	try {
+		parsed = new URL(withScheme);
+	} catch {
+		throw new TypeError(`Invalid OLLAMA_HOST: ${trimmed}`);
+	}
+	if (!["http:", "https:"].includes(parsed.protocol)) {
+		throw new TypeError(`OLLAMA_HOST must use http or https: ${trimmed}`);
+	}
+	if (!parsed.pathname || parsed.pathname === "/") {
+		parsed.pathname = "/api/chat";
+	}
+	return parsed.toString();
+}
 
 const fields = ["name", "slug", "metadata", "layout", "query", "params", "cssClass"];
 const createFields = new Set([
@@ -514,7 +534,7 @@ async function generate(
 			messages: messages,
 			model: resolvedModel,
 			fetchImpl,
-			ollamaUrl
+			ollamaUrl: ollamaUrl || resolveOllamaUrl(process.env.OLLAMA_HOST)
 		});
 
 	let output;
@@ -546,5 +566,6 @@ export {
 	DEFAULT_OLLAMA_MODEL,
 	generate,
 	loadKnowledgeCards,
+	resolveOllamaUrl,
 	searchSchemaCatalog
 };

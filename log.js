@@ -25,10 +25,22 @@ async function append(record) {
 	await appendFile(file, JSON.stringify(record) + "\n");
 }
 
-async function logProposal({ model, element, messages, answer, changes }) {
+async function logProposal({ provider, model, element, messages, answer, changes, targetUuid, creates }) {
 	const id = randomUUID();
 	try {
-		await append({ type: "proposal", id, time: new Date().toISOString(), model, element, messages, answer, changes });
+		await append({
+			type: "proposal",
+			id,
+			time: new Date().toISOString(),
+			...(provider !== undefined ? { provider } : {}),
+			model,
+			element,
+			messages,
+			answer,
+			changes,
+			...(targetUuid !== undefined ? { targetUuid } : {}),
+			...(creates !== undefined ? { creates } : {})
+		});
 	} catch (error) {
 		console.error("Could not log proposal:", error.message);
 	}

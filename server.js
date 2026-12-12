@@ -9,7 +9,7 @@
  */
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL, generate } from "./assistant.js";
+import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL, generate, resolveOllamaUrl } from "./assistant.js";
 import { logFeedback, logProposal } from "./log.js";
 
 const token = process.env.STW_ASSISTANT_TOKEN;
@@ -27,6 +27,7 @@ if (provider === "gemini" && !process.env.GEMINI_API_KEY) {
 const model = process.env.STW_ASSISTANT_MODEL || (provider === "gemini" ? DEFAULT_GEMINI_MODEL : DEFAULT_OLLAMA_MODEL);
 const apiKey = process.env.GEMINI_API_KEY;
 const apiBase = process.env.GEMINI_API_BASE;
+const ollamaUrl = provider === "ollama" ? resolveOllamaUrl(process.env.OLLAMA_HOST) : undefined;
 const maxBodyBytes = Number(process.env.STW_ASSISTANT_MAX_REQUEST_BYTES || 8 * 1024 * 1024);
 
 function authorized(header) {
@@ -44,7 +45,7 @@ createServer(async (request, response) => {
 			return;
 		}
 		if (request.method === "GET" && request.url === "/health") {
-			response.writeHead(200).end(JSON.stringify({ ok: true, provider, model }));
+			response.writeHead(200).end(JSON.stringify({ ok: true, provider, model, ...(ollamaUrl ? { ollamaUrl } : {}) }));
 			return;
 		}
 		if (request.method !== "POST" || !["/chat", "/feedback"].includes(request.url)) {
@@ -67,7 +68,7 @@ createServer(async (request, response) => {
 			response.writeHead(204).end();
 			return;
 		}
-		const result = await generate(body, { provider, model, apiKey, apiBase });
+		const result = await generate(body, { provider, model, apiKey, apiBase, ollamaUrl });
 		const proposalId = await logProposal({ provider, model, element: body.element, messages: body.messages, ...result });
 		response.writeHead(200).end(JSON.stringify({ ...result, proposalId, provider, model }));
 	} catch (error) {
