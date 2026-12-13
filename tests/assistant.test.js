@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, loadKnowledgeCards, resolveOllamaUrl, searchSchemaCatalog } from "../assistant.js";
+import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, isTruncatedAnswer, loadKnowledgeCards, resolveOllamaUrl, searchSchemaCatalog } from "../assistant.js";
 
 test("sends context to Ollama and returns a structured proposal", async () => {
 	const result = await generate({
@@ -49,18 +49,18 @@ test("includes webbase contents and schema-only connectors and supports targetUu
 			return new Response(JSON.stringify({
 				message: {
 					content: JSON.stringify({
-						answer: "Updated params and class",
+						answer: "Updated params, class, section, and sequence",
 						targetUuid: "c-offices",
-						changes: { params: "limit=10", cssClass: "stwTable stwCompact" }
+						changes: { params: "limit=10", cssClass: "stwTable stwCompact", section: "main", sequence: "2" }
 					})
 				}
 			}));
 		}
 	});
 	assert.deepEqual(result, {
-		answer: "Updated params and class",
+		answer: "Updated params, class, section, and sequence",
 		targetUuid: "c-offices",
-		changes: { params: "limit=10", cssClass: "stwTable stwCompact" }
+		changes: { params: "limit=10", cssClass: "stwTable stwCompact", section: "main", sequence: "2" }
 	});
 });
 
@@ -219,10 +219,99 @@ test("rejects deprecated Gemini models and malformed creates", async () => {
 	assert.equal(found.totalMatches, 0);
 });
 
+test("supports combined edits, moves (including parentRefId), and creates while rejecting invalid moves", async () => {
+	const messages = [{ role: "user", content: "Create Customer page, move Customer form into it, and update Customers table and Registry" }];
+	const payload = {
+		answer: "Created Customer page, moved Customer form, and updated layouts.",
+		changes: {},
+		creates: [{ refId: "pg-customer", parentUuid: "a-registry", type: "Page", name: "Customer", slug: "customer" }],
+		moves: [{ uuid: "c-customer", parentRefId: "pg-customer", section: "main", sequence: "1" }],
+		edits: [
+			{ uuid: "c-customers", changes: { layout: "l('Customer')a('/registry/customer')t('@@name')" } },
+			{ uuid: "a-registry", changes: { metadata: "{\"purpose\":\"Registry area\"}" } }
+		]
+	};
+	const result = await generate({
+		messages,
+		element: { uuid: "a-registry", type: "Area", name: "Registry" },
+		webbase: { locale: "en", elements: [] }
+	}, {
+		model: "test",
+		fetchImpl: async () => new Response(JSON.stringify({ message: { content: JSON.stringify(payload) } }))
+	});
+	assert.equal(result.creates.length, 1);
+	assert.equal(result.moves.length, 1);
+	assert.equal(result.edits.length, 2);
+
+	const badMove = async (moves, creates) => generate({
+		messages,
+		element: { uuid: "a-registry" },
+		webbase: { locale: "en", elements: [] }
+	}, {
+		model: "test",
+		fetchImpl: async () => new Response(JSON.stringify({
+			message: { content: JSON.stringify({ answer: "x", changes: {}, ...(creates ? { creates } : {}), moves }) }
+		}))
+	});
+	await assert.rejects(badMove([{ uuid: "c-1", parentRefId: "missing" }]), /Unknown parentRefId/);
+	await assert.rejects(badMove([{ uuid: "c-1", parentUuid: "p-1" }, { uuid: "c-1", parentUuid: "p-2" }]), /Duplicate move uuid/);
+});
+
 test("resolveOllamaUrl supports default, bare host:port, and full URLs while rejecting invalid schemes", () => {
 	assert.equal(resolveOllamaUrl(""), "http://127.0.0.1:11434/api/chat");
 	assert.equal(resolveOllamaUrl("gpu-box.lan:11434"), "http://gpu-box.lan:11434/api/chat");
 	assert.equal(resolveOllamaUrl("https://ollama.internal:11434"), "https://ollama.internal:11434/api/chat");
 	assert.equal(resolveOllamaUrl("http://gpu-box:11434/api/chat"), "http://gpu-box:11434/api/chat");
 	assert.throws(() => resolveOllamaUrl("ftp://gpu-box:11434"), /http or https/);
+});
+
+test("isTruncatedAnswer detects clipped quotes and triggers Gemini plain-text recovery", async () => {
+	assert.equal(isTruncatedAnswer("1. **Orders** (`/registry/customer/orders`, `section="), true);
+	assert.equal(isTruncatedAnswer("Created Orders table and Order details modal."), false);
+
+	let callCount = 0;
+	const result = await generate({
+		messages: [{ role: "user", content: "Add Orders table and Order details modal" }],
+		element: { uuid: "p6J0NxukuNOpxjfvLNmV7XN", type: "Page", name: "Customer" },
+		webbase: { locale: "en", elements: [] }
+	}, {
+		provider: "gemini",
+		model: DEFAULT_GEMINI_MODEL,
+		apiKey: "test-key",
+		fetchImpl: async (_url, options) => {
+			callCount++;
+			const body = JSON.parse(options.body);
+			if (callCount === 1) {
+				assert.ok(body.response_format);
+				return new Response(JSON.stringify({
+					steps: [{
+						type: "model_output",
+						content: [{
+							type: "text",
+							text: JSON.stringify({
+								creates: [{ refId: "orders_tbl", parentUuid: "p6J0NxukuNOpxjfvLNmV7XN", type: "Content", subtype: "Table", name: "Orders", slug: "orders", section: "main", sequence: "2" }],
+								moves: [],
+								edits: [],
+								changes: {},
+								answer: "I propose creating **Orders** (`section="
+							})
+						}]
+					}]
+				}));
+			}
+			assert.equal(body.response_format, undefined);
+			return new Response(JSON.stringify({
+				steps: [{
+					type: "model_output",
+					content: [{
+						type: "text",
+						text: "Proposed creating the **Orders** table under `p6J0NxukuNOpxjfvLNmV7XN` in section `main`."
+					}]
+				}]
+			}));
+		}
+	});
+	assert.equal(callCount, 2);
+	assert.equal(result.creates.length, 1);
+	assert.equal(result.answer, "Proposed creating the **Orders** table under `p6J0NxukuNOpxjfvLNmV7XN` in section `main`.");
 });
