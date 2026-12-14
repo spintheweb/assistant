@@ -475,7 +475,11 @@ function isTruncatedAnswer(text) {
 	return /[=(\[{,]$/.test(trimmed);
 }
 
-async function callGeminiPlainText({ systemPrompt, userPrompt, model, apiKey, apiBase, fetchImpl }) {
+function requestSignal(signal, ms) {
+	return signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
+}
+
+async function callGeminiPlainText({ systemPrompt, userPrompt, model, apiKey, apiBase, fetchImpl, signal }) {
 	const endpoint = `${(apiBase || DEFAULT_GEMINI_BASE).replace(/\/$/, "")}/v1/interactions`;
 	const result = await fetchImpl(endpoint, {
 		method: "POST",
@@ -489,7 +493,7 @@ async function callGeminiPlainText({ systemPrompt, userPrompt, model, apiKey, ap
 			system_instruction: systemPrompt,
 			input: [{ type: "user_input", content: [{ type: "text", text: userPrompt }] }]
 		}),
-		signal: AbortSignal.timeout(60000)
+		signal: requestSignal(signal, 60000)
 	});
 	if (!result.ok) {
 		throw new Error(`Gemini summary request failed (${result.status})`);
@@ -497,7 +501,7 @@ async function callGeminiPlainText({ systemPrompt, userPrompt, model, apiKey, ap
 	return extractGeminiOutputText(await result.json());
 }
 
-async function callOllama({ systemPrompt, contextStrings, messages, model, fetchImpl, ollamaUrl }) {
+async function callOllama({ systemPrompt, contextStrings, messages, model, fetchImpl, ollamaUrl, signal }) {
 	const endpoint = ollamaUrl || "http://127.0.0.1:11434/api/chat";
 	let result;
 	try {
@@ -514,9 +518,10 @@ async function callOllama({ systemPrompt, contextStrings, messages, model, fetch
 					...messages
 				]
 			}),
-			signal: AbortSignal.timeout(180000)
+			signal: requestSignal(signal, 180000)
 		});
 	} catch (error) {
+		if (signal?.aborted) throw signal.reason;
 		throw new Error(`Cannot reach local Ollama: ${error.message}`, { cause: error });
 	}
 	if (!result.ok) throw new Error(`Local model request failed (${result.status}): ${(await result.text()).slice(0, 1000)}`);
@@ -524,7 +529,7 @@ async function callOllama({ systemPrompt, contextStrings, messages, model, fetch
 	return response.message?.content;
 }
 
-async function callGemini({ systemPrompt, contextStrings, messages, model, apiKey, apiBase, schemaCatalog, fetchImpl }) {
+async function callGemini({ systemPrompt, contextStrings, messages, model, apiKey, apiBase, schemaCatalog, fetchImpl, signal }) {
 	if (!apiKey || typeof apiKey !== "string") {
 		throw new TypeError("GEMINI_API_KEY is required for the gemini provider");
 	}
@@ -557,6 +562,7 @@ async function callGemini({ systemPrompt, contextStrings, messages, model, apiKe
 	];
 
 	for (let turn = 0; turn <= MAX_TOOL_TURNS; turn++) {
+		signal?.throwIfAborted();
 		const payload = {
 			model,
 			store: false,
@@ -578,9 +584,10 @@ async function callGemini({ systemPrompt, contextStrings, messages, model, apiKe
 					"x-goog-api-key": apiKey
 				},
 				body: JSON.stringify(payload),
-				signal: AbortSignal.timeout(180000)
+				signal: requestSignal(signal, 180000)
 			});
 		} catch (error) {
+			if (signal?.aborted) throw signal.reason;
 			throw new Error(`Cannot reach Gemini API: ${error.message}`, { cause: error });
 		}
 		if (!result.ok) {
@@ -621,9 +628,11 @@ async function generate(
 		ollamaUrl,
 		knowledgeDir,
 		includeKnowledge = true,
-		fetchImpl = fetch
+		fetchImpl = fetch,
+		signal
 	} = {}
 ) {
+	signal?.throwIfAborted();
 	if (!Array.isArray(messages) || !messages.length || messages.length > 20 ||
 		!messages.every((message) => isRecord(message) &&
 			["user", "assistant"].includes(message.role) &&
@@ -658,7 +667,8 @@ async function generate(
 			apiKey: apiKey ?? process.env.GEMINI_API_KEY,
 			apiBase: apiBase ?? process.env.GEMINI_API_BASE,
 			schemaCatalog: effectiveCatalog,
-			fetchImpl
+			fetchImpl,
+			signal
 		})
 		: await callOllama({
 			systemPrompt,
@@ -666,8 +676,10 @@ async function generate(
 			messages: messages,
 			model: resolvedModel,
 			fetchImpl,
+			signal,
 			ollamaUrl: ollamaUrl || resolveOllamaUrl(process.env.OLLAMA_HOST)
 		});
+	signal?.throwIfAborted();
 
 	let output;
 	try {
@@ -711,12 +723,14 @@ async function generate(
 				model: resolvedModel,
 				apiKey: apiKey ?? process.env.GEMINI_API_KEY,
 				apiBase: apiBase ?? process.env.GEMINI_API_BASE,
-				fetchImpl
+				fetchImpl,
+				signal
 			});
 			if (typeof recovered === "string" && recovered.trim()) {
 				clean.answer = recovered.trim();
 			}
-		} catch {
+		} catch (error) {
+			if (signal?.aborted) throw signal.reason;
 			// Preserve validated proposal and original answer if recovery fails.
 		}
 	}

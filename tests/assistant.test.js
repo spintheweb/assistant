@@ -33,6 +33,25 @@ test("rejects malformed or unsolicited changes and reports model failures", asyn
 	await assert.rejects(generate({ messages, element: {} }, { model: "test", fetchImpl: async () => { throw new TypeError("fetch failed"); } }), /Cannot reach local Ollama/);
 });
 
+test("cancels in-flight and pre-aborted requests without wrapping the abort", async () => {
+	const messages = [{ role: "user", content: "Hello" }];
+	const pre = new AbortController();
+	pre.abort(new Error("stopped"));
+	await assert.rejects(generate({ messages, element: {} }, {
+		model: "test", signal: pre.signal, fetchImpl: async () => { throw new Error("must not be called"); }
+	}), /stopped/);
+	const hanging = async (_url, options) => new Promise((_, reject) => {
+		options.signal.addEventListener("abort", () => reject(options.signal.reason));
+	});
+	for (const extra of [{}, { provider: "gemini", apiKey: "k", model: DEFAULT_GEMINI_MODEL }]) {
+		const controller = new AbortController();
+		setTimeout(() => controller.abort(new Error("stopped")), 10);
+		await assert.rejects(generate({ messages, element: {} }, {
+			model: "test", ...extra, signal: controller.signal, fetchImpl: hanging
+		}), (error) => error.message === "stopped");
+	}
+});
+
 test("includes webbase contents and schema-only connectors and supports targetUuid, params, and cssClass", async () => {
 	const result = await generate({
 		messages: [{ role: "user", content: "Update the offices table" }],

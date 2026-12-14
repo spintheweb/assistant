@@ -39,6 +39,10 @@ function authorized(header) {
 createServer(async (request, response) => {
 	response.setHeader("Content-Type", "application/json");
 	response.setHeader("Cache-Control", "no-store");
+	const controller = new AbortController();
+	response.on("close", () => {
+		if (!response.writableFinished) controller.abort(new Error("Client cancelled the request"));
+	});
 	try {
 		if (!authorized(request.headers.authorization)) {
 			response.writeHead(401).end(JSON.stringify({ error: "Unauthorized" }));
@@ -68,10 +72,16 @@ createServer(async (request, response) => {
 			response.writeHead(204).end();
 			return;
 		}
-		const result = await generate(body, { provider, model, apiKey, apiBase, ollamaUrl });
+		const result = await generate(body, { provider, model, apiKey, apiBase, ollamaUrl, signal: controller.signal });
+		if (controller.signal.aborted) return;
 		const proposalId = await logProposal({ provider, model, element: body.element, messages: body.messages, ...result });
 		response.writeHead(200).end(JSON.stringify({ ...result, proposalId, provider, model }));
 	} catch (error) {
+		if (controller.signal.aborted) {
+			console.log("Assistant request cancelled by client");
+			return;
+		}
+		if (response.headersSent || response.destroyed) return;
 		const status = error instanceof TypeError || error instanceof SyntaxError ? 400 : 502;
 		console.error("Assistant request failed:", error.message);
 		response.writeHead(status).end(JSON.stringify({ error: error.message }));
