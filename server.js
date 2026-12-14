@@ -9,7 +9,7 @@
  */
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL, generate, resolveOllamaUrl } from "./assistant.js";
+import { DEFAULT_GEMINI_MODEL, DEFAULT_OLLAMA_MODEL, generate, knowledgeStatus, resolveOllamaUrl } from "./assistant.js";
 import { logFeedback, logProposal } from "./log.js";
 
 const token = process.env.STW_ASSISTANT_TOKEN;
@@ -29,6 +29,7 @@ const apiKey = process.env.GEMINI_API_KEY;
 const apiBase = process.env.GEMINI_API_BASE;
 const ollamaUrl = provider === "ollama" ? resolveOllamaUrl(process.env.OLLAMA_HOST) : undefined;
 const maxBodyBytes = Number(process.env.STW_ASSISTANT_MAX_REQUEST_BYTES || 8 * 1024 * 1024);
+const knowledge = knowledgeStatus();
 
 function authorized(header) {
 	const supplied = Buffer.from(header || "");
@@ -49,7 +50,7 @@ createServer(async (request, response) => {
 			return;
 		}
 		if (request.method === "GET" && request.url === "/health") {
-			response.writeHead(200).end(JSON.stringify({ ok: true, provider, model, ...(ollamaUrl ? { ollamaUrl } : {}) }));
+			response.writeHead(200).end(JSON.stringify({ ok: true, provider, model, knowledge, ...(ollamaUrl ? { ollamaUrl } : {}) }));
 			return;
 		}
 		if (request.method !== "POST" || !["/chat", "/feedback"].includes(request.url)) {

@@ -6,7 +6,10 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, isTruncatedAnswer, loadKnowledgeCards, resolveOllamaUrl, searchSchemaCatalog } from "../assistant.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, isTruncatedAnswer, knowledgeStatus, loadKnowledgeCards, resolveOllamaUrl, searchSchemaCatalog } from "../assistant.js";
 
 test("sends context to Ollama and returns a structured proposal", async () => {
 	const result = await generate({
@@ -83,12 +86,61 @@ test("includes webbase contents and schema-only connectors and supports targetUu
 	});
 });
 
-test("loads training/knowledge YAML cards into system prompt and forwards peer blueprints", async () => {
-	const cards = loadKnowledgeCards();
-	assert.ok(cards.length >= 20, "loads verified and provisional knowledge cards");
-	const prompt = buildSystemPrompt();
-	assert.match(prompt, /connector-per-content-federation/);
+test("loads only verified source cards and rejects duplicate or missing knowledge", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "stw-knowledge-source-"));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	await writeFile(join(dir, "cards.yaml"), `- id: confirmed-rule
+  statement: Confirmed framework rule
+  source: maintainer
+  status: verified
+- id: draft-rule
+  statement: Unconfirmed framework rule
+  source: maintainer
+  status: provisional
+`);
+	assert.deepEqual(loadKnowledgeCards(dir).map((card) => card.id), ["confirmed-rule"]);
+	const prompt = buildSystemPrompt({ knowledgeDir: dir });
+	assert.match(prompt, /Confirmed framework rule/);
+	assert.doesNotMatch(prompt, /Unconfirmed framework rule/);
+	assert.throws(() => loadKnowledgeCards(join(dir, "missing")), /not found/);
+	const duplicates = await mkdtemp(join(tmpdir(), "stw-knowledge-duplicate-"));
+	t.after(() => rm(duplicates, { recursive: true, force: true }));
+	const card = "- id: repeated-rule\n  statement: Rule\n  source: maintainer\n  status: verified\n";
+	await writeFile(join(duplicates, "cards.yaml"), card + card);
+	assert.throws(() => loadKnowledgeCards(duplicates), /Duplicate knowledge card/);
+});
 
+test("loads versioned bundles and refuses invalid or unverified bundles without falling back", async (t) => {
+	const dir = await mkdtemp(join(tmpdir(), "stw-knowledge-bundle-"));
+	const oldPath = process.env.STW_ASSISTANT_KNOWLEDGE;
+	t.after(async () => {
+		if (oldPath === undefined) delete process.env.STW_ASSISTANT_KNOWLEDGE;
+		else process.env.STW_ASSISTANT_KNOWLEDGE = oldPath;
+		await rm(dir, { recursive: true, force: true });
+	});
+	const path = join(dir, "bundle.json");
+	process.env.STW_ASSISTANT_KNOWLEDGE = path;
+	assert.throws(() => knowledgeStatus(), /not found/);
+	await writeFile(path, "{broken");
+	assert.throws(() => knowledgeStatus(), SyntaxError);
+	const card = { id: "approved-rule", statement: "Approved rule", source: "maintainer", status: "verified" };
+	const bundle = { format: "stw.knowledge.v1", version: "beta-1", cards: [card] };
+	for (const invalid of [
+		{ ...bundle, format: "unknown" },
+		{ ...bundle, version: "<invalid>" },
+		{ ...bundle, cards: [] },
+		{ ...bundle, cards: [{ ...card, status: "provisional" }] },
+		{ ...bundle, cards: [card, card] }
+	]) {
+		await writeFile(path, JSON.stringify(invalid));
+		assert.throws(() => knowledgeStatus(), TypeError);
+	}
+	await writeFile(path, JSON.stringify(bundle));
+	assert.deepEqual(knowledgeStatus(), { source: "bundle", version: "beta-1", cardCount: 1 });
+	assert.match(buildSystemPrompt(), /\[approved-rule\] Approved rule/);
+});
+
+test("forwards peer blueprints", async () => {
 	const seen = [];
 	const result = await generate({
 		messages: [{ role: "user", content: "Inspect peer blueprint" }],

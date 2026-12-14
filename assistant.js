@@ -8,7 +8,7 @@
  * @license Apache-2.0
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:7b";
@@ -182,7 +182,7 @@ function parseKnowledgeYaml(raw) {
 		const card = { id, statement: "" };
 		for (let i = 1; i < lines.length; i++) {
 			const line = lines[i];
-			const match = line.match(/^\s{2}(statement|example|counter_example|status):\s*(.*)$/);
+			const match = line.match(/^\s{2}(statement|example|counter_example|source|status):\s*(.*)$/);
 			if (!match) continue;
 			const [, key, rest] = match;
 			if (rest === ">" || rest === "|") {
@@ -201,23 +201,71 @@ function parseKnowledgeYaml(raw) {
 	return cards;
 }
 
-function loadKnowledgeCards(knowledgeDir = process.env.STW_TRAINING_KNOWLEDGE_DIR || defaultKnowledgeDir) {
-	if (!knowledgeDir) return [];
-	if (knowledgeCache.has(knowledgeDir)) return knowledgeCache.get(knowledgeDir);
-	if (!existsSync(knowledgeDir)) {
-		knowledgeCache.set(knowledgeDir, []);
-		return [];
-	}
-	const cards = [];
-	for (const file of readdirSync(knowledgeDir).filter((name) => name.endsWith(".yaml")).sort()) {
-		try {
-			cards.push(...parseKnowledgeYaml(readFileSync(join(knowledgeDir, file), "utf8")));
-		} catch (error) {
-			console.warn(`Could not read knowledge file ${file}:`, error.message);
+function validateKnowledgeCards(cards) {
+	if (!Array.isArray(cards)) throw new TypeError("Knowledge cards must be an array");
+	const ids = new Set();
+	for (const card of cards) {
+		if (!card || typeof card.id !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(card.id) ||
+			card.status !== "verified" || typeof card.statement !== "string" || !card.statement.trim() ||
+			typeof card.source !== "string" || !card.source.trim() ||
+			["example", "counter_example"].some((key) => card[key] !== undefined && typeof card[key] !== "string")) {
+			throw new TypeError("Knowledge cards must have a valid id, verified status, statement and source");
 		}
+		if (ids.has(card.id)) throw new TypeError(`Duplicate knowledge card: ${card.id}`);
+		ids.add(card.id);
 	}
-	knowledgeCache.set(knowledgeDir, cards);
-	return cards;
+}
+
+function validateKnowledgeBundle(bundle) {
+	if (!bundle || bundle.format !== "stw.knowledge.v1" ||
+		typeof bundle.version !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(bundle.version)) {
+		throw new TypeError("Invalid knowledge bundle format or version");
+	}
+	validateKnowledgeCards(bundle.cards);
+	if (!bundle.cards.length) throw new TypeError("Knowledge bundle must contain verified cards");
+	return bundle;
+}
+
+function loadKnowledge(knowledgeDir) {
+	const bundleFile = knowledgeDir === undefined ? process.env.STW_ASSISTANT_KNOWLEDGE : "";
+	const directory = knowledgeDir ?? (process.env.STW_TRAINING_KNOWLEDGE_DIR || defaultKnowledgeDir);
+	const path = resolve(bundleFile || directory);
+	const source = bundleFile ? "bundle" : "development";
+	const configured = Boolean(bundleFile || knowledgeDir !== undefined || process.env.STW_TRAINING_KNOWLEDGE_DIR);
+	const key = `${source}:${configured}:${path}`;
+	if (knowledgeCache.has(key)) return knowledgeCache.get(key);
+	if (!existsSync(path)) {
+		if (configured) {
+			throw new Error(`Knowledge ${source === "bundle" ? "bundle" : "directory"} not found: ${path}`);
+		}
+		console.warn("No STW knowledge loaded; configure STW_ASSISTANT_KNOWLEDGE with an approved bundle");
+		const empty = { source: "none", version: "", cards: [] };
+		knowledgeCache.set(key, empty);
+		return empty;
+	}
+	let knowledge;
+	if (bundleFile) {
+		const bundle = validateKnowledgeBundle(JSON.parse(readFileSync(path, "utf8")));
+		knowledge = { source, version: bundle.version, cards: bundle.cards };
+	} else {
+		const cards = readdirSync(path).filter((name) => name.endsWith(".yaml")).sort()
+			.flatMap((file) => parseKnowledgeYaml(readFileSync(join(path, file), "utf8")))
+			.filter((card) => card.status === "verified");
+		validateKnowledgeCards(cards);
+		if (!cards.length) console.warn(`No verified STW knowledge cards found in ${path}`);
+		knowledge = { source, version: "development", cards };
+	}
+	knowledgeCache.set(key, knowledge);
+	return knowledge;
+}
+
+function loadKnowledgeCards(knowledgeDir) {
+	return loadKnowledge(knowledgeDir).cards;
+}
+
+function knowledgeStatus() {
+	const { source, version, cards } = loadKnowledge();
+	return { source, version, cardCount: cards.length };
 }
 
 function buildSystemPrompt({ knowledgeDir, includeKnowledge = true } = {}) {
@@ -743,7 +791,9 @@ export {
 	DEFAULT_OLLAMA_MODEL,
 	generate,
 	isTruncatedAnswer,
+	knowledgeStatus,
 	loadKnowledgeCards,
 	resolveOllamaUrl,
-	searchSchemaCatalog
+	searchSchemaCatalog,
+	validateKnowledgeBundle
 };

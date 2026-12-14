@@ -69,3 +69,29 @@ ones in `.env`. Set `STW_ASSISTANT_MODEL` before starting the launcher to use a
 model other than `qwen2.5-coder:7b`.
 
 Run `npm test` for service tests.
+
+### Versioned STW knowledge
+
+Set `STW_ASSISTANT_KNOWLEDGE` to an approved JSON knowledge bundle produced by
+the private training repository's `npm run bundle -- <version>` command.
+The bundle contains a `stw.knowledge.v1` format marker, a version, and verified
+cards with their sources. Invalid, missing, empty, duplicate or unverified
+configured bundles prevent service startup rather than silently dropping knowledge.
+
+Without a bundle, development installations load only `status: verified` cards
+from the sibling `training/knowledge` directory (or
+`STW_TRAINING_KNOWLEDGE_DIR`). Without either source, the service warns and
+reports zero cards; its base prompt still works. Provisional cards never enter
+the prompt. Source directories report version `development`, not a released version.
+
+The authenticated `/health` response includes
+`knowledge: { source, version, cardCount }`, also shown in Webspinner's AI
+Assistant administration status. Knowledge is cached for the service lifetime:
+restart the Assistant after replacing a bundle. All loaded cards are included
+in the model's system prompt, not selectively retrieved.
+
+Mount release bundles read-only in Docker; see Webspinner's deployment guide.
+No training corpus is included in the public image. Bundles remain private
+unless explicitly approved for distribution. With Gemini, their contents are
+sent to the cloud provider on each generation request; use local Ollama for
+knowledge that must stay on the installation.
