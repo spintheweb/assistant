@@ -386,3 +386,94 @@ test("isTruncatedAnswer detects clipped quotes and triggers Gemini plain-text re
 	assert.equal(result.creates.length, 1);
 	assert.equal(result.answer, "Proposed creating the **Orders** table under `p6J0NxukuNOpxjfvLNmV7XN` in section `main`.");
 });
+
+test("Gemini allowLiveSchemaSearch pauses for client live lookup and resumes via continuation", async () => {
+	const schemaCatalog = [{
+		id: "sap",
+		name: "SAP ERP",
+		description: "SAP ECC 6.0",
+		type: "mssql",
+		totalTables: 1200,
+		truncated: true,
+		tables: [{ name: "AAA_DUMMY", kind: "table", columns: [{ name: "ID", type: "varchar" }] }]
+	}];
+	let geminiCalls = 0;
+	const fetchImpl = async (_url, options) => {
+		geminiCalls++;
+		const body = JSON.parse(options.body);
+		assert.match(body.system_instruction, /-- Draft for <System>/);
+		if (geminiCalls === 1) {
+			return new Response(JSON.stringify({
+				id: "int_live_1",
+				status: "completed",
+				steps: [
+					{ type: "thought", signature: "sig_live", summary: [{ type: "text", text: "Checking SAP KNA1" }] },
+					{ type: "function_call", id: "fc_live_1", name: "search_connector_schema", arguments: { connector: "sap", query: "KNA1 KUNNR NAME1" } }
+				]
+			}));
+		}
+		const fnRes = body.input.find((s) => s.type === "function_result" && s.call_id === "fc_live_1");
+		assert.ok(fnRes);
+		const parsed = JSON.parse(fnRes.result[0].text);
+		assert.equal(parsed.matches[0].name, "KNA1");
+		return new Response(JSON.stringify({
+			id: "int_live_2",
+			status: "completed",
+			steps: [{
+				type: "model_output",
+				content: [{
+					type: "text",
+					text: JSON.stringify({
+						answer: "Use `KNA1` for SAP customers.",
+						changes: { query: "SELECT KUNNR, NAME1, ORT01 FROM KNA1" }
+					})
+				}]
+			}]
+		}));
+	};
+
+	const paused = await generate({
+		messages: [{ role: "user", content: "Give me a customer list with code and name" }],
+		element: { uuid: "c1", type: "Content", subtype: "Table", name: "Customers" },
+		webbase: { locale: "en", elements: [] },
+		connectors: schemaCatalog,
+		schemaCatalog,
+		allowLiveSchemaSearch: true
+	}, {
+		provider: "gemini",
+		model: DEFAULT_GEMINI_MODEL,
+		apiKey: "test-key",
+		fetchImpl
+	});
+
+	assert.equal(geminiCalls, 1);
+	assert.equal(paused.pendingToolCalls.length, 1);
+	assert.equal(paused.pendingToolCalls[0].id, "fc_live_1");
+	assert.ok(paused.continuation);
+
+	const resumed = await generate({
+		continuation: paused.continuation,
+		toolResults: [{
+			id: "fc_live_1",
+			name: "search_connector_schema",
+			response: {
+				totalMatches: 1,
+				matches: [{
+					connector: "sap",
+					type: "mssql",
+					name: "KNA1",
+					kind: "table",
+					columns: [{ name: "KUNNR", type: "nvarchar", pk: true }, { name: "NAME1", type: "nvarchar" }]
+				}]
+			}
+		}]
+	}, {
+		provider: "gemini",
+		model: DEFAULT_GEMINI_MODEL,
+		apiKey: "test-key",
+		fetchImpl
+	});
+
+	assert.equal(geminiCalls, 2);
+	assert.equal(resumed.changes.query, "SELECT KUNNR, NAME1, ORT01 FROM KNA1");
+});

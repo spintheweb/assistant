@@ -75,6 +75,10 @@ createServer(async (request, response) => {
 		}
 		const result = await generate(body, { provider, model, apiKey, apiBase, ollamaUrl, signal: controller.signal });
 		if (controller.signal.aborted) return;
+		if (Array.isArray(result?.pendingToolCalls) && result?.continuation) {
+			response.writeHead(200).end(JSON.stringify({ ...result, provider, model }));
+			return;
+		}
 		const proposalId = await logProposal({ provider, model, element: body.element, messages: body.messages, ...result });
 		response.writeHead(200).end(JSON.stringify({ ...result, proposalId, provider, model }));
 	} catch (error) {
