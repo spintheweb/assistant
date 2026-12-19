@@ -5,7 +5,7 @@
  * machine; proposal-write failures never interrupt a chat request.
  *
  * @author Copilot
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";

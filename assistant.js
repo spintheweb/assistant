@@ -5,7 +5,7 @@
  * function calling, and validates returned edit/scaffold proposals.
  *
  * @author Copilot
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";

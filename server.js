@@ -5,7 +5,7 @@
  * and review outcomes are appended to a local interaction log for the learning loop.
  *
  * @author Copilot
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";

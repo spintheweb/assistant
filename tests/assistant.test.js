@@ -2,7 +2,7 @@
  * @fileoverview Tests for the Spin the Web Studio AI Assistant generation engine.
  *
  * @author Gemini
- * @license Apache-2.0
+ * @license AGPL-3.0-or-later
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
