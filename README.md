@@ -57,10 +57,17 @@ desired model beforehand. The launcher stops its Ollama process on exit and
 does not start Webspinner; use Run and Debug as usual. Stop any existing Ollama
 instance first: the launcher cannot verify how it was configured.
 
-On Windows, run from PowerShell using Git Bash:
+From the assistant repository root, launch the script from PowerShell using
+Git Bash:
 
 ```powershell
-& 'C:\Program Files\Git\bin\bash.exe' 'D:\Projects\spintheweb\assistant\.data\start.sh'
+bash .data/start.sh
+```
+
+From a Bash shell opened in the assistant repository root, run:
+
+```bash
+./.data/start.sh
 ```
 
 Keep the window open and press Ctrl+C to stop both services. If Run and Debug
