@@ -11,6 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSystemPrompt, DEFAULT_GEMINI_MODEL, generate, isTruncatedAnswer, knowledgeStatus, loadKnowledgeCards, resolveOllamaUrl, searchSchemaCatalog } from "../assistant.js";
 
+test("base prompt distinguishes localization authoring from future translation", () => {
+	const prompt = buildSystemPrompt({ includeKnowledge: false });
+	assert.match(prompt, /webbaselet's default language/);
+	assert.match(prompt, /Automatic cultural translation is not implemented/);
+	assert.match(prompt, /UUIDs for internal WBLL destinations/);
+});
+
 test("sends context to Ollama and returns a structured proposal", async () => {
 	const result = await generate({
 		messages: [{ role: "user", content: "Rename this" }],

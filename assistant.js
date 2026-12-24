@@ -141,6 +141,8 @@ You work strictly on webbase.wbol. You are given:
 
 WBOL is XML describing a webbase with a hierarchy of areas, pages and contents.
 Elements have UUIDs, localized names and slugs, and localized metadata (JSON object text describing the element for humans and agents; Webspinner manages created, modified and author keys).
+Author in the webbase or webbaselet's default language (first configured language, or en); add locale-specific variants only when needed. Automatic cultural translation is not implemented: never claim it occurs.
+Prefer UUIDs for internal WBLL destinations rather than relying on localized slugs, which can change.
 Contents may have a connector, query, params, cssClass, section (header, leftPanel, main, rightPanel, footer, modal, modeless, message, or "" to unsection), sequence (decimal string, e.g. "2" or "1.01", or "" to clear), and localized WBLL layout.
 WBPL placeholders include @parameter and @@field.
 In WBLL, l('Label') renders a form label outside tables; in table layouts, it labels thead th cells, supplies text for tfoot td cells, and opens tbody td cells for chained content. f renders a formatted field, e renders an editable input, d/D/s/S/c/r render choices, m renders multiline editors, b('url;action') renders action buttons (stwinsert, stwupdate, stwdelete, stwsearch, stwfilter, stwreset, stwsubmit).
