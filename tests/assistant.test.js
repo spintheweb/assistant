@@ -18,6 +18,36 @@ test("base prompt distinguishes localization authoring from future translation",
 	assert.match(prompt, /UUIDs for internal WBLL destinations/);
 });
 
+test("sends architectural guidance to both providers without a knowledge bundle", async () => {
+	for (const provider of ["ollama", "gemini"]) {
+		let systemPrompt;
+		await generate({ messages: [{ role: "user", content: "How should I build this?" }] }, {
+			provider,
+			model: "test",
+			apiKey: "test",
+			includeKnowledge: false,
+			fetchImpl: async (_url, options) => {
+				const body = JSON.parse(options.body);
+				systemPrompt = provider === "ollama" ? body.messages[0].content : body.system_instruction;
+				const answer = JSON.stringify({ answer: "Use the existing capabilities.", changes: {} });
+				return new Response(JSON.stringify(provider === "ollama"
+					? { message: { content: answer } }
+					: { status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: answer }] }] }));
+			}
+		});
+		assert.match(systemPrompt, /Architectural coherence takes precedence/);
+		assert.match(systemPrompt, /existing WBOL content types, WBLL symbols, connectors, commands, and actions/);
+		assert.match(systemPrompt, /\\a\(\) event attribute/);
+		assert.match(systemPrompt, /content-specific behavior in that content's j\(\) script/);
+		assert.match(systemPrompt, /when architectural intent is unclear, ask the developer/i);
+		assert.match(systemPrompt, /theme provide general styling/);
+		assert.match(systemPrompt, /element-specific override, use a WBLL \\a\('style="\.\.\."'\)/);
+		assert.match(systemPrompt, /Do not automatically add the CSS !important flag/);
+		assert.match(systemPrompt, /genuinely shared assets or when complexity justifies them/);
+		assert.match(systemPrompt, /a couple of references alone do not justify a Resource/);
+	}
+});
+
 test("sends context to Ollama and returns a structured proposal", async () => {
 	const result = await generate({
 		messages: [{ role: "user", content: "Rename this" }],

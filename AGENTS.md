@@ -5,6 +5,24 @@ It supports Gemini through the Interactions API and local Ollama. See
 [README.md](README.md) for configuration and [package.json](package.json) for
 the supported Node.js version and scripts.
 
+## Architectural coherence and simplicity
+
+Apply these principles to the Assistant's development and its guidance for
+WBOL proposals:
+
+- Put architectural coherence before implementation convenience. Investigate
+  the existing ontology and capabilities before proposing new mechanisms.
+- Prefer composition and reuse of established mechanisms over new services,
+  layers, dependencies, or competing abstractions. Seek the simplest solution
+  consistent with Spin the Web's architectural principles.
+- Do not substitute conventional patterns for deliberate project-specific
+  decisions without explicit justification. Evaluate proposals for conceptual
+  integrity and unnecessary complexity as well as technical correctness.
+- When architectural intent is unclear, consult the project's curator or
+  designated architectural authority rather than inventing an interpretation.
+
+## Service boundaries
+
 - The Assistant is not the runtime's authorization boundary and has no direct
   access to Webbase files, live database rows, or credentials. Preserve that
   boundary and the shared-token, loopback integration with Webspinner.

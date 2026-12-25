@@ -85,6 +85,13 @@ The bundle contains a `stw.knowledge.v1` format marker, a version, and verified
 cards with their sources. Invalid, missing, empty, duplicate or unverified
 configured bundles prevent service startup rather than silently dropping knowledge.
 
+The built-in prompt directs the assistant to prioritize architectural
+coherence, reuse existing Spin the Web capabilities, and keep content-specific
+events, scripts, and deliberate local style overrides with their WBLL content.
+General styling remains the theme's responsibility; Resource contents are for
+genuinely shared assets or cases whose complexity warrants them. This guidance
+also applies when no knowledge bundle is loaded.
+
 Without a bundle, development installations load only `status: verified` cards
 from the sibling `training/knowledge` directory (or
 `STW_TRAINING_KNOWLEDGE_DIR`). Without either source, the service warns and
